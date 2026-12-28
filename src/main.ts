@@ -1,9 +1,9 @@
 import { EditorView } from "@codemirror/view";
-import { Editor, MarkdownView, Notice, Plugin, Scope, TFile } from "obsidian";
+import { Editor, MarkdownView, Notice, Platform, Plugin, Scope, TFile } from "obsidian";
 import { applyEdit, difference, lookUp, referenceAt, sameLabel } from "./footnotes";
 import { History } from "./history";
-import { Marker, markerAt } from "./markers";
-import { Popup } from "./popup";
+import { Marker, markerAt, Spot } from "./markers";
+import { KEYBOARD, Popup } from "./popup";
 import { writingIn } from "./writing";
 
 /** One open box, and what it needs to know to save. */
@@ -28,6 +28,11 @@ interface Hit {
 /** Parts of Obsidian that lie over the note, and can belong to an open box. */
 const OVER = ".footnote-popup, .suggestion-container, .menu, .modal-container, .prompt, .popover, .notice";
 
+/** How near a marker a finger has to come, how far it may slide, and how long it may stay, to count as a tap. */
+const REACH = 10;
+const SLIDE = 10;
+const LONG = 700;
+
 export default class FootnotePopupPlugin extends Plugin {
 	/** The open boxes; the one used last comes last. */
 	private boxes: Session[] = [];
@@ -35,6 +40,11 @@ export default class FootnotePopupPlugin extends Plugin {
 	private pressing: Hit | null = null;
 	/** Whether the press going on now was on a marker, and has done its work. */
 	private pressed = false;
+	/** A finger on the screen that may turn out to be a tap. */
+	private touch: { hit: Hit | null; target: Node | null; x: number; y: number; at: number } | null = null;
+	private tappedAt = 0;
+	/** The height of the keyboard on screen, and that of the window without it. */
+	private keyboard = { height: 0, full: 0 };
 	/** Per note and footnote, so that Undo goes on when a box is opened again. */
 	private histories = new WeakMap<TFile, Map<string, History>>();
 	/** Obsidian's shortcuts while the cursor is in a box. */
@@ -43,7 +53,12 @@ export default class FootnotePopupPlugin extends Plugin {
 	private saving: Promise<void> = Promise.resolve();
 
 	onload(): void {
-		this.listen(document);
+		// the main window, and any window of its own a note was in when the plugin was switched on
+		const { workspace } = this.app;
+		const windows = new Set([workspace.containerEl.ownerDocument]);
+		workspace.iterateAllLeaves((leaf) => { windows.add(leaf.view.containerEl.ownerDocument); });
+		for (const doc of windows) this.listen(doc);
+		if (Platform.isMobile) this.listenToKeyboard(window);
 		this.registerEvent(this.app.workspace.on("window-open", (win) => this.listen(win.doc)));
 
 		this.addCommand({
@@ -98,7 +113,13 @@ export default class FootnotePopupPlugin extends Plugin {
 	private listen(doc: Document): void {
 		// before Obsidian sees them, so that a press doesn't also jump, move the cursor or start typing in a table
 		const first = { capture: true };
+		this.listenToFingers(doc);
 		this.registerDomEvent(doc, "pointerdown", (e) => {
+			if (e.pointerType === "touch" || e.pointerType === "pen") {
+				// may be the start of a scroll: the touch tells, further on
+				if (this.hit(e, REACH)) e.stopPropagation();
+				return;
+			}
 			this.pressed = false;
 			this.pressing = this.hit(e);
 			if (this.pressing) e.stopPropagation();
@@ -106,6 +127,7 @@ export default class FootnotePopupPlugin extends Plugin {
 		}, first);
 		this.registerDomEvent(doc, "mousedown", (e) => {
 			this.pressed = false;
+			if (this.afterTap(e)) return;
 			const hit = this.pressing ?? this.hit(e);
 			this.pressing = null;
 			if (!hit) return;
@@ -119,6 +141,7 @@ export default class FootnotePopupPlugin extends Plugin {
 			}, first);
 		}
 		this.registerDomEvent(doc, "click", (e) => {
+			if (this.afterTap(e)) return;
 			const done = this.pressed;
 			this.pressed = false;
 			// a click without a press comes from a keyboard or a screen reader
@@ -137,10 +160,74 @@ export default class FootnotePopupPlugin extends Plugin {
 		}, first);
 	}
 
-	/** The footnote marker under a plain click, if it is one this plugin handles. */
-	private hit(e: MouseEvent): Hit | null {
+	/** Taps are worked out from the touch itself, so that a scroll that starts on a marker or beside a box does nothing. */
+	private listenToFingers(doc: Document): void {
+		this.registerDomEvent(doc, "touchstart", (e) => {
+			this.touch = null;
+			this.tappedAt = 0;
+			const finger = e.touches[0];
+			if (e.touches.length !== 1 || !finger) return;
+			const { target, clientX: x, clientY: y } = finger;
+			const hit = this.hit({ target, clientX: x, clientY: y, button: 0, metaKey: e.metaKey, ctrlKey: e.ctrlKey, altKey: e.altKey, shiftKey: e.shiftKey }, REACH);
+			this.touch = { hit, target: target as Node, x, y, at: Date.now() };
+			if (!hit) return;
+			e.stopPropagation();
+			// where the text can be typed in, the system would put the cursor there before the finger is up
+			if (isEditing(hit.view) && e.cancelable) e.preventDefault();
+		}, { capture: true, passive: false });
+		this.registerDomEvent(doc, "touchmove", (e) => {
+			const finger = e.touches[0];
+			if (this.touch && finger && Math.hypot(finger.clientX - this.touch.x, finger.clientY - this.touch.y) > SLIDE) this.touch = null;
+		}, { capture: true, passive: true });
+		this.registerDomEvent(doc, "touchcancel", () => { this.touch = null; }, { capture: true });
+		this.registerDomEvent(doc, "touchend", (e) => {
+			const tap = this.touch;
+			this.touch = null;
+			if (!tap || Date.now() - tap.at > LONG) return;
+			if (!tap.hit) return this.pressedOutside(tap.target);
+			this.tappedAt = Date.now();
+			e.stopPropagation();
+			if (e.cancelable) e.preventDefault();
+			this.press(tap.hit);
+		}, { capture: true, passive: false });
+	}
+
+	/** Swallows the click some systems send after a tap that has done its work. */
+	private afterTap(e: MouseEvent): boolean {
+		if (Date.now() - this.tappedAt > 800 || (e.target as Element | null)?.closest?.(".footnote-popup")) return false;
+		stop(e);
+		return true;
+	}
+
+	/** The keyboard on screen: some systems shrink the window for it, others only say how high it is. */
+	private listenToKeyboard(win: Window): void {
+		this.keyboard = { height: 0, full: win.innerHeight };
+		for (const type of KEYBOARD) {
+			const run = (e: Event) => {
+				this.keyboard.height = type.endsWith("Show") ? Number((e as { keyboardHeight?: number }).keyboardHeight ?? 0) : 0;
+			};
+			win.addEventListener(type, run, true);
+			this.register(() => win.removeEventListener(type, run, true));
+		}
+		// turned, or put beside another app
+		this.registerDomEvent(win, "resize", () => {
+			if (this.keyboard.height === 0) this.keyboard.full = win.innerHeight;
+		}, { capture: true });
+	}
+
+	/** The lowest line on screen that keyboard and toolbar leave free. */
+	private free(doc: Document): number {
+		if (!Platform.isMobile) return Infinity;
+		const { height, full } = this.keyboard;
+		const bar = doc.querySelector(".mobile-toolbar")?.getBoundingClientRect();
+		const above = bar && bar.height > 0 && bar.top > 200 ? bar.top : Infinity;
+		return Math.min(height > 0 ? full - height : Infinity, above);
+	}
+
+	/** The footnote marker under a plain click or tap, if it is one this plugin handles. */
+	private hit(e: Spot & Pick<MouseEvent, "button" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">, reach = 0): Hit | null {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
-		const marker = markerAt(e);
+		const marker = markerAt({ target: e.target, clientX: e.clientX, clientY: e.clientY, reach });
 		if (!marker) return null;
 		const view = this.viewOf(marker.el);
 		return view?.file ? { marker, view } : null;
@@ -223,6 +310,8 @@ export default class FootnotePopupPlugin extends Plugin {
 			onFocus: () => this.enter(s),
 			onBlur: () => this.leave(s),
 			onAway: () => this.save(s, false),
+			touch: Platform.isMobile,
+			free: () => this.free(view.containerEl.ownerDocument),
 		});
 		this.boxes.push(s);
 		s.popup.focus();
@@ -341,12 +430,14 @@ export default class FootnotePopupPlugin extends Plugin {
 		const { vault } = this.app;
 		try {
 			if (s.view.file === s.file) await this.settled(s);
-			let result: ReturnType<typeof applyEdit> = { kind: "unchanged" };
+			const results: ReturnType<typeof applyEdit>[] = [];
 			await vault.process(s.file, (note) => {
-				result = applyEdit(note, { label: s.label, before: s.before, after });
-				return result.kind === "saved" ? result.note : note;
+				const tried = applyEdit(note, { label: s.label, before: s.before, after });
+				results.push(tried);
+				return tried.kind === "saved" ? tried.note : note;
 			});
-			result = result as ReturnType<typeof applyEdit>;
+			const result = results.pop();
+			if (!result) return;
 			if (result.kind === "saved") this.remember(s, result, undone);
 			else if (last && result.kind !== "unchanged") rescue(s, after, result.kind);
 		} catch (error) {
@@ -365,7 +456,7 @@ export default class FootnotePopupPlugin extends Plugin {
 
 	private historyOf(file: TFile, label: string): History {
 		let all = this.histories.get(file);
-		if (!all) this.histories.set(file, (all = new Map()));
+		if (!all) this.histories.set(file, (all = new Map<string, History>()));
 		const name = label.toLowerCase();
 		let one = all.get(name);
 		if (!one) all.set(name, (one = new History()));

@@ -22,7 +22,9 @@ export class History {
 
 	/** Undo in a box is about to go further back than the box: keeps what was undone there for Redo. */
 	keep(from: string, undone: string): void {
-		if (this.find(tidy(from)) && tidy(undone) !== tidy(from)) this.add(tidy(undone), false);
+		if (tidy(undone) === tidy(from)) return;
+		if (!this.find(tidy(from))) this.reset(from);
+		this.add(tidy(undone), false);
 	}
 
 	/** The note has a new text. `undone` tells that it was reached by Undo or Redo, not by typing. */

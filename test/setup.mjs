@@ -7,14 +7,14 @@ const rect = { left: 100, top: 100, bottom: 120, right: 110, width: 10, height: 
 globalThis.DOMRect = class { constructor(x, y, a, b) { Object.assign(this, { left: x, top: y, right: x + a, bottom: y + b, width: a, height: b }); } };
 w.Range.prototype.getClientRects = () => [rect]; /** Text in a table counts 10 pixels to a letter. */
 w.Range.prototype.getBoundingClientRect = function () { return this.startContainer.parentElement?.closest("td, th") ? new DOMRect(this.startOffset * 10, 100, (this.endOffset - this.startOffset) * 10, 20) : rect; };
-const { default: FootnotePopup, fake } = await import("../out/bundle.mjs");
-export const { makeApp, TFile, MarkdownView, notices, table, MarkdownRenderer } = fake;
+const { default: FootnotePopup, fake } = await import(process.env.BUNDLE ?? "../out/bundle.mjs");
+export const { makeApp, TFile, MarkdownView, notices, table, MarkdownRenderer, Platform } = fake;
 export const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
 import { after } from "node:test";
 let open = null;
 /** An open box keeps a timer going, which would keep the tests from ending. */
-const finish = () => { open?.onunload(); open = null; };
+const finish = () => { open?.onunload(); open?.offs.forEach((off) => off()); open = null; };
 after(finish);
 export function setup(text, { mode = "source", live = true, tweak = setup.tweak } = {}) {
 	finish(); document.body.innerHTML = ""; notices.length = 0; navigator.clipboard.text = null;

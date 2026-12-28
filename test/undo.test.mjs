@@ -1,13 +1,13 @@
 import test from "node:test"; import assert from "node:assert/strict";
 import { setup, w, wait, N, TFile } from "./setup.mjs";
 const kinds = { "Obsidian's editor": undefined, "plain field": (app) => { app.embedRegistry = undefined; } };
-const undo = (t) => t.key("z", { metaKey: true }), redo = (t) => t.key("Z", { metaKey: true, shiftKey: true });
+const undo = (t) => t.key("z", { metaKey: true, keyCode: 90 }), redo = (t) => t.key("Z", { metaKey: true, shiftKey: true, keyCode: 90 });
 const edit = (t, l, text, close = () => t.key("Escape")) => { t.press(t.markers(l)[0]); t.type(text); close(); };
 const one = (x) => N.replace(": one", `: ${x}`);
 for (const [kind, tweak] of Object.entries(kinds)) for (const mode of ["source", "preview"]) {
 	const at = `(${kind}, ${mode === "source" ? "editing" : "reading"})`; const mark = (t, l, n = 0) => (mode === "source" ? t.markers(l) : t.drawn(l))[n]; const text = async (t) => { await wait(); return mode === "source" ? t.note() : t.disk(); };
 	for (const [how, close] of [["Esc", (t) => t.key("Escape")], ["the check mark", (t) => t.press(t.box().el.querySelector("button"))], ["a click in the note", (t) => t.away()]])
-		test(`Tim's steps: open, edit, close with ${how}, reopen, Cmd+Z ${at}`, async () => {
+		test(`The reported steps: open, edit, close with ${how}, reopen, Cmd+Z ${at}`, async () => {
 			const t = setup(N, { mode, tweak }); t.press(mark(t, "1")); t.type("changed"); close(t); assert.equal(await text(t), one("changed"));
 			t.press(mark(t, "1")); await wait(); undo(t); assert.equal(t.box().value, "one"); close(t); assert.equal(await text(t), N);
 			t.press(mark(t, "1")); await wait(); redo(t); assert.equal(t.box().value, "changed"); close(t); assert.equal(await text(t), one("changed")); });

@@ -6,6 +6,7 @@ import { history, historyKeymap, undo } from "@codemirror/commands";
 export const notices: string[] = [];
 export class Notice { constructor(public message: string) { notices.push(message); } }
 export const setIcon = () => {};
+export const Platform = { isMobile: false };
 export class TFile { constructor(public path: string) {} }
 export const editorLivePreviewField = StateField.define<boolean>({ create: () => true, update: (v) => v });
 
@@ -137,13 +138,14 @@ export class Plugin {
 	constructor(public app: any) {}
 	registerDomEvent(el: any, type: string, f: any, o: any) { el.addEventListener(type, f, o); this.offs.push(() => el.removeEventListener(type, f, o)); }
 	registerEvent() {}
+	register(f: () => void) { this.offs.push(f); }
 	addCommand(c: any) { this.commands.push(c); }
 }
 export function makeApp() {
 	const leaves: any[] = [];
 	const app: any = { vault: new Vault(), leaves, inner: [], claims: 0, scope: new Scope(), scopes: [], opened: [] };
 	app.keymap = { pushScope: (s: any) => app.scopes.push(s), popScope: (s: any) => { app.scopes = app.scopes.filter((x: any) => x !== s); } };
-	app.workspace = Object.assign(new Events(), { activeEditor: null as any, getLeavesOfType: () => leaves, getActiveViewOfType: () => leaves[0]?.view ?? null, openLinkText: async (l: string) => { app.opened.push(l); } });
+	app.workspace = Object.assign(new Events(), { activeEditor: null as any, getLeavesOfType: () => leaves, containerEl: document.body, iterateAllLeaves: (f: any) => leaves.forEach(f), getActiveViewOfType: () => leaves[0]?.view ?? null, openLinkText: async (l: string) => { app.opened.push(l); } });
 	app.embedRegistry = embedRegistry(app);
 	return app;
 }

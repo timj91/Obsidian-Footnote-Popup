@@ -1,4 +1,4 @@
-import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
+import { historyField, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { StateEffect, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { App, Component, MarkdownFileInfo, MarkdownRenderer, TFile } from "obsidian";
@@ -15,6 +15,8 @@ export interface Writing {
 	focus(): void;
 	/** Puts ** or * around the selection, or takes it away. */
 	toggle(mark: string): void;
+	/** Undo (-1) or Redo (1), for the buttons on a screen without keys. */
+	step(way: -1 | 1): void;
 	/** The keyboard went elsewhere. */
 	rest(): void;
 	destroy(): void;
@@ -33,7 +35,7 @@ export interface WritingOptions {
 
 /** Obsidian's own editor where this version lets a plugin have one, otherwise drawn text that turns into a plain field. */
 export function writingIn(options: WritingOptions): Writing {
-	const Live = liveEditor(options.app);
+	const Live = liveEditor(options.app, options.host);
 	if (Live) {
 		try {
 			return new LiveWriting(options, Live);
@@ -48,7 +50,15 @@ export function writingIn(options: WritingOptions): Writing {
 
 // ---- Obsidian's own editor ---------------------------------------------------
 
-/** The few parts of Obsidian's internal editor this file relies on. None of them are in its documentation. */
+/** The few parts of Obsidian's internals this file relies on. None of them are in its documentation. */
+interface AppWithEmbeds {
+	embedRegistry?: { embedByExtension?: { md?: (context: object, file: null, subpath: string) => Embed } };
+}
+interface Embed extends Component {
+	editable: boolean;
+	editMode?: object;
+	showEditor(): void;
+}
 interface Internal extends Component {
 	cm: EditorView;
 	editor: unknown;
@@ -63,20 +73,20 @@ const known = new WeakMap<App, InternalClass | null>();
  * plugin makers and used by Better Footnote among others, asks for an embedded
  * note and takes the kind of editor from it. Null when any step is missing.
  */
-function liveEditor(app: App): InternalClass | null {
+function liveEditor(app: App, host: HTMLElement): InternalClass | null {
 	const before = known.get(app);
 	if (before !== undefined) return before;
 	let found: InternalClass | null = null;
-	let embed: any = null;
+	let embed: Embed | null = null;
 	const active = app.workspace.activeEditor;
 	try {
-		const make = (app as any).embedRegistry?.embedByExtension?.md;
-		embed = make({ app, containerEl: document.createElement("div"), state: {} }, null, "");
+		const make = (app as AppWithEmbeds).embedRegistry?.embedByExtension?.md;
+		if (!make) throw new Error("no embedded notes");
+		embed = make({ app, containerEl: host.ownerDocument.createElement("div"), state: {} }, null, "");
 		embed.load();
 		embed.editable = true;
 		embed.showEditor();
-		const kind = Object.getPrototypeOf(Object.getPrototypeOf(embed.editMode))?.constructor;
-		if (typeof kind?.prototype?.set === "function") found = kind;
+		found = kindOf(embed.editMode);
 	} catch (error) {
 		console.warn("Footnote Popup: Obsidian's editor is not available, using a plain field", error);
 	}
@@ -86,7 +96,7 @@ function liveEditor(app: App): InternalClass | null {
 		// it was only borrowed
 	}
 	const giveBack = () => {
-		const now = app.workspace.activeEditor as any;
+		const now: (object & { editMode?: object }) | null = app.workspace.activeEditor;
 		if (now && now !== active && (now === embed || now.editMode === embed?.editMode)) app.workspace.activeEditor = active;
 	};
 	if (app.workspace.activeEditor !== active) app.workspace.activeEditor = active;
@@ -95,12 +105,22 @@ function liveEditor(app: App): InternalClass | null {
 	return found;
 }
 
+/** The general editor that the one of an embedded note builds on. */
+function kindOf(editor: object | undefined): InternalClass | null {
+	if (!editor) return null;
+	const own = Object.getPrototypeOf(editor) as object;
+	const general = Object.getPrototypeOf(own) as (Partial<Internal> & { constructor?: unknown }) | null;
+	return typeof general?.set === "function" && typeof general.constructor === "function" ? (general.constructor as InternalClass) : null;
+}
+
 class LiveWriting implements Writing {
 	private readonly inner: Internal;
 	private readonly owner: MarkdownFileInfo;
 	private readonly watch: number;
 	/** How many steps the editor itself had when the box opened, or when it last went to another text. */
 	private loaded = 0;
+	/** The text the box opened with, or last went to. */
+	private base: string;
 	/** What the box held before Undo began, for Redo. */
 	private furthest: string | null = null;
 	undone = false;
@@ -110,7 +130,7 @@ class LiveWriting implements Writing {
 
 	constructor(private readonly options: WritingOptions, Live: InternalClass) {
 		const { app, file, host, text } = options;
-		const self = this;
+		const own = () => (this.gone ? null : file);
 		let inner: Internal | null = null;
 		// what the editor takes for the note it is part of
 		const owner = {
@@ -123,10 +143,11 @@ class LiveWriting implements Writing {
 			onMarkdownScroll() {},
 			getMode: () => "source",
 			get editor() { return inner?.editor; },
-			get file() { return self.gone ? null : file; },
-			get path() { return self.gone ? "" : file.path; },
+			get file() { return own(); },
+			get path() { return own()?.path ?? ""; },
 		};
 		this.owner = owner as unknown as MarkdownFileInfo;
+		this.base = text;
 		this.watch = window.setInterval(() => this.release(), 80);
 		try {
 			this.inner = inner = new Live(app, host, owner);
@@ -153,7 +174,7 @@ class LiveWriting implements Writing {
 			});
 			this.loaded = undoDepth(inner.cm.state);
 			const go = (e: Event, way: -1 | 1 | 0) => {
-				if (way === 0) return;
+				if (way === 0 || this.leaveToEditor(way)) return;
 				e.preventDefault();
 				e.stopPropagation();
 				this.step(way);
@@ -174,6 +195,7 @@ class LiveWriting implements Writing {
 	replace(text: string): void {
 		const change = difference(this.text, text);
 		if (!change) return;
+		this.base = text;
 		// not a step of the person's own, so Undo leaves it alone
 		this.inner.cm.dispatch({ changes: change, annotations: Transaction.addToHistory.of(false) });
 	}
@@ -197,21 +219,39 @@ class LiveWriting implements Writing {
 		this.destroyInner(this.inner);
 	}
 
+	private get reachable(): boolean {
+		return this.inner.cm.state.field(historyField, false) !== undefined;
+	}
+
+	/** Whether the editor counts its steps out of reach. It then does them itself, up to where the box started. */
+	private leaveToEditor(way: -1 | 1): boolean {
+		if (this.reachable) return false;
+		return way < 0 ? this.text !== this.base : this.undone && !this.stale;
+	}
+
 	/** Undo and Redo: through the typing in this box, and beyond it through earlier boxes of the same footnote. */
-	private step(way: -1 | 1): void {
+	step(way: -1 | 1): void {
 		const { cm } = this.inner;
 		const { history } = this.options;
 		// never past the text the box opened with, because before that the editor was empty
 		if (way < 0 && undoDepth(cm.state) > this.loaded) return void undo(cm);
 		if (way > 0 && !this.stale && redoDepth(cm.state) > 0) return void redo(cm);
 		const from = this.text;
-		if (way < 0 && !this.stale && redoDepth(cm.state) > 0 && this.furthest !== null) history.keep(from, this.furthest);
-		const text = history.step(from, way);
+		const undoneHere = !this.stale && (this.reachable ? redoDepth(cm.state) > 0 : this.undone);
+		if (way < 0 && undoneHere && this.furthest !== null) history.keep(from, this.furthest);
+		let text: string | null;
+		if (this.leaveToEditor(way)) {
+			// a button can't press the editor's own keys, so all typing in this box counts as one step
+			if (way < 0) history.keep(this.base, from);
+			else if (this.furthest !== null) history.keep(from, this.furthest);
+			text = way < 0 ? this.base : history.step(from, way);
+		} else text = history.step(from, way);
 		if (text === null) return;
 		this.replace(text);
 		const change = difference(from, text);
 		if (change) cm.dispatch({ selection: { anchor: change.from + change.insert.length }, scrollIntoView: true });
 		this.loaded = undoDepth(cm.state);
+		this.base = text;
 		this.stale = true;
 		this.undone = true;
 	}
@@ -267,7 +307,7 @@ class PlainWriting implements Writing {
 		this.field.spellcheck = true;
 		this.field.value = this.base = text;
 		this.field.addEventListener("input", (e) => {
-			this.undone = /^history/.test((e as InputEvent).inputType ?? "");
+			this.undone = /^history/.test(e.inputType ?? "");
 			this.stepped = false;
 			this.changed();
 		});
@@ -277,10 +317,7 @@ class PlainWriting implements Writing {
 			if (way === 0 || (!this.field.hidden && (this.text !== this.base || (way > 0 && this.undone && !this.stepped)))) return;
 			e.preventDefault();
 			e.stopPropagation();
-			const next = options.history.step(this.text, way);
-			if (next === null) return;
-			this.replace(next);
-			this.undone = this.stepped = true;
+			this.step(way);
 		}, true);
 		this.view = doc.createElement("div");
 		this.view.className = "footnote-popup-view markdown-rendered";
@@ -328,6 +365,17 @@ class PlainWriting implements Writing {
 		this.changed();
 	}
 
+	step(way: -1 | 1): void {
+		const { history } = this.options;
+		const from = this.text;
+		const typed = way < 0 && from !== this.base;
+		if (typed) history.keep(this.base, from);
+		const next = typed ? this.base : history.step(from, way);
+		if (next === null) return;
+		this.replace(next);
+		this.undone = this.stepped = true;
+	}
+
 	rest(): void {
 		if (this.view.hidden && this.text.trim()) this.draw();
 	}
@@ -361,7 +409,7 @@ class PlainWriting implements Writing {
 
 	private changed(): void {
 		if (!this.field.hidden) {
-			this.field.style.height = "auto";
+			this.field.style.removeProperty("height");
 			this.field.style.height = `${this.field.scrollHeight}px`;
 		}
 		this.options.onChange();

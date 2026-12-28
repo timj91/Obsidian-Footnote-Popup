@@ -1,5 +1,6 @@
 /* The markers feel like buttons */
 .markdown-source-view.is-live-preview .cm-footref,
+.markdown-source-view.is-live-preview .cm-footref-label,
 .cm-table-widget [class*="footref"],
 .cm-table-widget [class*="footnote"],
 sup.footnote-ref {
@@ -12,7 +13,7 @@ sup.footnote-ref {
 	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
-	max-height: 50vh;
+	max-height: min(50vh, var(--footnote-popup-room, 50vh));
 	background: var(--background-primary);
 	border: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border));
 	border-radius: var(--radius-m, 8px);
@@ -48,6 +49,24 @@ sup.footnote-ref {
 	white-space: nowrap;
 }
 
+/* Room for a finger */
+.footnote-popup-bar.is-touch {
+	min-height: 44px;
+	padding: 0 4px 0 14px;
+	font-size: var(--font-ui-small, 14px);
+}
+
+.footnote-popup-bar.is-touch button {
+	min-width: 44px;
+	min-height: 44px;
+	justify-content: center;
+}
+
+.footnote-popup-bar.is-touch .footnote-popup-name {
+	flex: 1;
+}
+
+.footnote-popup-step,
 .footnote-popup-close {
 	flex: none;
 	color: var(--text-muted);

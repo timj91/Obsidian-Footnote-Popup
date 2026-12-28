@@ -1,9 +1,11 @@
 {
   "name": "footnote-popup",
-  "version": "0.2.1",
+  "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "test": "bash test/run.sh",
+    "test:built": "npm run build && bash test/built.sh",
     "build": "tsc --noEmit -p . && esbuild src/main.ts --bundle --external:obsidian --external:@codemirror/view --external:@codemirror/state --external:@codemirror/commands --format=cjs --target=es2021 --outfile=dist/main.js && cp manifest.json src/styles.css dist/"
   },
   "devDependencies": {

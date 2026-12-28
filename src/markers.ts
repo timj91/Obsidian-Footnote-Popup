@@ -20,7 +20,37 @@ const LIKE = "sup, [data-footref], [class*='footnote'], [class*='footref']";
 /** Notes shown inside another note or a preview belong to a different file. */
 const FOREIGN = ".markdown-embed, .internal-embed .markdown-preview-view, .hover-popover, .canvas-node, .footnote-popup";
 
-export function markerAt(e: MouseEvent): Marker | null {
+/** A spot on screen, from a mouse or a finger. */
+export interface Spot {
+	target: EventTarget | null;
+	clientX: number;
+	clientY: number;
+	/** How far from a marker a press still counts, in pixels: a marker is smaller than a fingertip. */
+	reach?: number;
+}
+
+/** What a near miss may not take over. */
+const TAKEN = "a, button, input, textarea, select, .clickable-icon, .footnote-popup";
+
+export function markerAt(spot: Spot): Marker | null {
+	const exact = markerOn(spot);
+	const node = spot.target as Node | null;
+	if (exact || !spot.reach || !node || !("nodeType" in node)) return exact;
+	const el = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
+	const doc = el?.ownerDocument;
+	if (!el || !doc?.elementFromPoint || el.closest(TAKEN)) return null;
+	for (const far of [spot.reach / 2, spot.reach]) {
+		// sideways first, because lines of text are close together
+		for (const [x, y] of [[-1, 0], [1, 0], [0, -0.7], [0, 0.7], [-0.7, -0.5], [0.7, -0.5], [-0.7, 0.5], [0.7, 0.5]]) {
+			const near = { clientX: spot.clientX + x * far, clientY: spot.clientY + y * far };
+			const found = markerOn({ target: doc.elementFromPoint(near.clientX, near.clientY), ...near });
+			if (found) return found;
+		}
+	}
+	return null;
+}
+
+function markerOn(e: Spot): Marker | null {
 	const node = e.target as Node | null;
 	if (!node || !("nodeType" in node)) return null;
 	const el = node.nodeType === 1 ? (node as HTMLElement) : node.parentElement;
@@ -87,7 +117,7 @@ function inEditor(el: HTMLElement, cell: HTMLElement | null): Marker | null {
  * differs by version: a real marker, some other element, or just its number as
  * text. So the name comes from the note's own text for that cell.
  */
-function inTable(el: HTMLElement, cell: HTMLElement, block: HTMLElement, editor: HTMLElement, e: MouseEvent): Marker | null {
+function inTable(el: HTMLElement, cell: HTMLElement, block: HTMLElement, editor: HTMLElement, e: Spot): Marker | null {
 	const cm = EditorView.findFromDOM(editor);
 	const table = cell.closest("table");
 	const row = cell.closest("tr");
@@ -141,8 +171,9 @@ export function cellSource(text: string, row: number, column: number): string | 
 	rows.splice(1, 1);
 	const s = rows[row];
 	if (s === undefined) return null;
-	const cells = s.replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/);
-	return cells[column] ?? null;
+	// "\|" is a line in the text, not the edge of a cell
+	const cells = (s.replace(/^\|/, "") + "|").match(/(?:\\.|[^\\|])*\|/g) ?? [];
+	return cells[column]?.slice(0, -1) ?? null;
 }
 
 interface Mark {

@@ -15,6 +15,10 @@ export interface PopupOptions {
 	onBlur: () => void;
 	/** The person went to another app; the box stays, its text should be safe. */
 	onAway: () => void;
+	/** On a phone or tablet: buttons for what needs keys elsewhere. */
+	touch: boolean;
+	/** The lowest line on screen that the keyboard leaves free. */
+	free: () => number;
 }
 
 export interface Box { left: number; top: number; right: number; bottom: number }
@@ -23,6 +27,10 @@ interface Screen { width: number; height: number; top: number; left: number }
 const GAP = 6;
 const EDGE = 8;
 const WIDTH = 420;
+/** What the app around Obsidian tells about the keyboard on screen. */
+export const KEYBOARD = ["keyboardWillShow", "keyboardDidShow", "keyboardWillHide", "keyboardDidHide"];
+
+const onButton = (target: EventTarget | null) => (target as Element | null)?.closest?.("button") != null;
 
 /** The box itself, next to its marker. It knows nothing about notes. */
 export class Popup {
@@ -57,7 +65,23 @@ export class Popup {
 		close.type = "button";
 		close.setAttribute("aria-label", "Save and close");
 		setIcon(close, "check");
-		bar.append(name, close);
+		bar.append(name);
+		if (options.touch) {
+			bar.classList.add("is-touch");
+			for (const [icon, title, way] of [["undo-2", "Undo", -1], ["redo-2", "Redo", 1]] as const) {
+				const button = doc.createElement("button");
+				button.className = "footnote-popup-step clickable-icon";
+				button.type = "button";
+				button.setAttribute("aria-label", title);
+				setIcon(button, icon);
+				this.on(button, "click", () => {
+					this.writing.step(way);
+					this.focus();
+				});
+				bar.append(button);
+			}
+		}
+		bar.append(close);
 		const body = doc.createElement("div");
 		body.className = "footnote-popup-body";
 		this.el.append(bar, body);
@@ -75,14 +99,24 @@ export class Popup {
 				options.onBlur();
 			}, 0);
 		});
-		this.on(bar, "pointerdown", (e) => this.drag(e as PointerEvent, bar, close));
-		// keeps the cursor in the text while the bar is pressed
+		this.on(bar, "pointerdown", (e) => this.drag(e as PointerEvent, bar));
+		// keeps the cursor in the text, and the keyboard up, while the bar is pressed
 		this.on(bar, "mousedown", (e) => e.preventDefault());
+		bar.addEventListener("touchstart", (e) => {
+			if (!onButton(e.target)) e.preventDefault();
+		}, { passive: false });
+		// a finger moving in the box isn't a swipe that opens Obsidian's sidebars
+		this.el.dataset.ignoreSwipe = "true";
+		for (const type of ["touchstart", "touchmove", "touchend"]) this.on(this.el, type, (e) => e.stopPropagation());
 		this.on(doc, "scroll", (e) => {
 			if (!this.el.contains(e.target as Node | null)) this.place();
 		}, true);
 		this.on(this.win, "resize", () => this.place());
-		if (this.win.visualViewport) this.on(this.win.visualViewport, "resize", () => this.place());
+		if (this.win.visualViewport) {
+			this.on(this.win.visualViewport, "resize", () => this.place());
+			this.on(this.win.visualViewport, "scroll", () => this.place());
+		}
+		for (const type of KEYBOARD) this.on(this.win, type, () => this.place());
 
 		this.on(this.win, "blur", () => options.onAway());
 		this.on(doc, "visibilitychange", () => {
@@ -151,8 +185,8 @@ export class Popup {
 		e.stopPropagation();
 	}
 
-	private drag(e: PointerEvent, bar: HTMLElement, close: HTMLElement): void {
-		if (e.button !== 0 || close.contains(e.target as Node)) return;
+	private drag(e: PointerEvent, bar: HTMLElement): void {
+		if (e.button !== 0 || onButton(e.target)) return;
 		const from = this.box;
 		const move = (m: PointerEvent) => {
 			const x = m.clientX - e.clientX;
@@ -179,10 +213,13 @@ export class Popup {
 
 	private screen(): Screen {
 		const view = this.win.visualViewport;
+		// the clock and battery lie over the top of a tablet's screen
+		const top = (view?.offsetTop ?? 0) + (this.options.touch ? 20 : 0);
+		const bottom = Math.min((view?.offsetTop ?? 0) + (view?.height ?? this.win.innerHeight), this.options.free());
 		return {
 			width: view?.width ?? this.win.innerWidth,
-			height: view?.height ?? this.win.innerHeight,
-			top: view?.offsetTop ?? 0,
+			height: Math.max(bottom - top, 120),
+			top,
 			left: view?.offsetLeft ?? 0,
 		};
 	}
@@ -197,6 +234,7 @@ export class Popup {
 
 	private place(): void {
 		const screen = this.screen();
+		this.el.style.setProperty("--footnote-popup-room", `${screen.height - 2 * EDGE}px`);
 		this.el.style.width = `${Math.min(WIDTH, screen.width - 2 * EDGE)}px`;
 		if (this.moved) return this.put(parseFloat(this.el.style.left), parseFloat(this.el.style.top));
 		// Obsidian may not be drawing the marker now; its last place on screen is still right
