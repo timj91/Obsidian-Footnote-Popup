@@ -1,0 +1,139 @@
+/* The markers feel like buttons */
+.markdown-source-view.is-live-preview .cm-footref,
+.cm-table-widget [class*="footref"],
+.cm-table-widget [class*="footnote"],
+sup.footnote-ref {
+	cursor: pointer;
+}
+
+.footnote-popup {
+	position: fixed;
+	z-index: var(--layer-popover, 30);
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	max-height: 50vh;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border));
+	border-radius: var(--radius-m, 8px);
+	box-shadow: var(--shadow-s, 0 2px 12px rgba(0, 0, 0, 0.2));
+}
+
+/* The box used last lies on top */
+.footnote-popup.is-front {
+	z-index: calc(var(--layer-popover, 30) + 1);
+}
+
+.footnote-popup-bar {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 2px 4px 0 12px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller, 12px);
+	cursor: grab;
+	user-select: none;
+	-webkit-user-select: none;
+	touch-action: none;
+}
+
+.footnote-popup-bar:active {
+	cursor: grabbing;
+}
+
+.footnote-popup-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.footnote-popup-close {
+	flex: none;
+	color: var(--text-muted);
+}
+
+.footnote-popup-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 2px 12px 10px;
+	color: var(--text-normal);
+	font-family: var(--font-text);
+	font-size: var(--font-text-size, 16px);
+	line-height: var(--line-height-normal, 1.5);
+	cursor: text;
+}
+
+/* Obsidian's editor is laid out for a whole page; here it is as big as its text */
+.footnote-popup .markdown-source-view,
+.footnote-popup .cm-editor,
+.footnote-popup .cm-scroller,
+.footnote-popup .cm-sizer,
+.footnote-popup .cm-contentContainer,
+.footnote-popup .cm-content {
+	width: 100% !important;
+	max-width: none !important;
+	height: auto !important;
+	min-height: 0 !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	background: transparent;
+}
+
+.footnote-popup .cm-scroller {
+	overflow: visible !important;
+}
+
+.footnote-popup .cm-editor.cm-focused {
+	outline: none;
+}
+
+.footnote-popup .cm-gutters,
+.footnote-popup .inline-title,
+.footnote-popup .metadata-container,
+.footnote-popup .embedded-backlinks {
+	display: none !important;
+}
+
+.footnote-popup .cm-active {
+	background-color: transparent;
+}
+
+/* Without Obsidian's editor: drawn text, and a plain field while typing */
+.footnote-popup [hidden] {
+	display: none;
+}
+
+.footnote-popup-view {
+	outline: none;
+}
+
+.footnote-popup-view > :first-child {
+	margin-top: 0;
+}
+
+.footnote-popup-view > :last-child {
+	margin-bottom: 0;
+}
+
+.footnote-popup textarea.footnote-popup-field,
+.footnote-popup textarea.footnote-popup-field:hover,
+.footnote-popup textarea.footnote-popup-field:focus {
+	display: block;
+	width: 100%;
+	min-height: 0;
+	padding: 0;
+	overflow: hidden;
+	resize: none;
+	color: var(--text-normal);
+	background: transparent;
+	border: none;
+	outline: none;
+	box-shadow: none;
+	font: inherit;
+}
+
+.footnote-popup textarea.footnote-popup-field[hidden] {
+	display: none;
+}
