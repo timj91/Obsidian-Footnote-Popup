@@ -2,9 +2,9 @@
 
 Click or tap a footnote marker, and the footnote opens in a small box next to it, ready to read and edit.
 
-![An Obsidian note with four footnote popups open, each with its name at the top and a check mark to close it](images/one-popup.png)
+![A footnote popup just below the marker it belongs to, with two asterisks on each side of its bold words](images/one-popup.png)
 
-*Several footnotes open at once, one of them from a marker in a table.*
+*The box opens at the marker. Markdown signs show only where the cursor is.*
 
 ## What it does
 
@@ -15,9 +15,9 @@ Click or tap a footnote marker, and the footnote opens in a small box next to it
 - Changes only the footnote you edited. It never renumbers, moves or deletes footnotes.
 - Keeps both texts if the footnote changed elsewhere, for example through a sync, while you were typing in the box.
 
-![A footnote popup just below the marker it belongs to, with two asterisks on each side of its bold words](images/several-popups.png)
+![An Obsidian note with four footnote popups open, each with its name at the top and a check mark to close it](images/several-popups.png)
 
-*The box opens at the marker. Markdown signs show only where the cursor is.*
+*Several footnotes open at once, one of them from a marker in a table.*
 
 ![A long footnote with a bullet list and italic, struck-out and bold words in a popup, and a second popup below a callout](images/long-footnote.png)
 
