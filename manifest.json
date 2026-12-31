@@ -1,0 +1,9 @@
+{
+  "id": "footnote-popup",
+  "name": "Footnote Popup",
+  "version": "1.0.0",
+  "minAppVersion": "1.14.4",
+  "description": "Read and edit footnotes in a small popup next to their marker.",
+  "author": "timj91",
+  "isDesktopOnly": false
+}
